@@ -1,0 +1,32 @@
+---
+Name: nginxcache
+After:
+  - '#requestprocessors'
+---
+# Everything is off until the .env has NGINX_CACHE_TTL (pages get X-Accel-Expires) and
+# NGINX_CACHE_PURGE_FILE (publishing refreshes the cache); see README.md.
+SilverStripe\Core\Injector\Injector:
+  SilverStripe\Control\Middleware\HTTPCacheControlMiddleware:
+    class: Atwx\NginxCache\NginxCacheControlMiddleware
+
+SilverStripe\CMS\Controllers\ContentController:
+  extensions:
+    - Atwx\NginxCache\PublicCacheExtension
+
+SilverStripe\ORM\DataObject:
+  extensions:
+    - Atwx\NginxCache\PurgeExtension
+---
+Name: nginxcache-fluent
+After:
+  - '#fluentconfig'
+  - '#fluentdetection'
+Only:
+  moduleexists: tractorcow/silverstripe-fluent
+  envvarset: NGINX_CACHE_TTL
+---
+# Fluent sets the FluentLocale cookie on every response, and nginx never caches a response with
+# Set-Cookie. The locale is in the URL anyway; without the cookie, a site with detect_locale picks
+# the root URL's locale from the browser language instead of the last visited locale.
+TractorCow\Fluent\Middleware\DetectLocaleMiddleware:
+  persist_cookie: false
