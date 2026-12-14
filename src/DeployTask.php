@@ -5,6 +5,7 @@ namespace Atwx\NginxCache;
 use SilverStripe\Control\Director;
 use SilverStripe\Dev\BuildTask;
 use SilverStripe\PolyExecution\PolyOutput;
+use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 
 /**
@@ -30,7 +31,7 @@ class DeployTask extends BuildTask
     {
         if (!NginxCache::isEnabled()) {
             $output->writeln('NGINX_CACHE_PURGE_FILE is not set, nothing to do');
-            return static::SUCCESS;
+            return Command::SUCCESS;
         }
         $urls = [];
         $this->extend('updateNginxCacheDeployUrls', $urls);
@@ -38,6 +39,6 @@ class DeployTask extends BuildTask
         $lines = $cache->pending();
         $cache->write();
         $output->writeln('Queued: ' . implode(', ', $lines));
-        return static::SUCCESS;
+        return Command::SUCCESS;
     }
 }

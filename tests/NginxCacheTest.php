@@ -2,14 +2,19 @@
 
 namespace Atwx\NginxCache\Tests;
 
+use Atwx\NginxCache\DeployTask;
 use Atwx\NginxCache\NginxCache;
 use SilverStripe\CMS\Model\SiteTree;
 use SilverStripe\Control\Director;
 use SilverStripe\Core\Environment;
 use SilverStripe\Core\Injector\Injector;
 use SilverStripe\Dev\SapphireTest;
+use SilverStripe\PolyExecution\PolyOutput;
 use SilverStripe\Security\Member;
 use SilverStripe\SiteConfig\SiteConfig;
+use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\BufferedOutput;
 
 class NginxCacheTest extends SapphireTest
 {
@@ -68,6 +73,15 @@ class NginxCacheTest extends SapphireTest
     {
         NginxCache::singleton()->deploy(Director::baseFolder());
         $this->assertSame(['deploy ' . realpath(Director::baseFolder())], NginxCache::singleton()->pending());
+    }
+
+    public function testDeployTaskWritesTheDeployLine(): void
+    {
+        $output = new BufferedOutput();
+        $result = DeployTask::create()->run(new ArrayInput([]), new PolyOutput(PolyOutput::FORMAT_ANSI, wrappedOutput: $output));
+
+        $this->assertSame(Command::SUCCESS, $result);
+        $this->assertSame('deploy ' . realpath(Director::baseFolder()) . "\n", file_get_contents($this->trigger));
     }
 
     public function testPublishRefreshesEverythingByDefault(): void
