@@ -23,10 +23,11 @@ After:
   - '#fluentdetection'
 Only:
   moduleexists: tractorcow/silverstripe-fluent
-  envvarset: NGINX_CACHE_TTL
 ---
 # Fluent sets the FluentLocale cookie on every response, and nginx never caches a response with
 # Set-Cookie. The locale is in the URL anyway; without the cookie, a site with detect_locale picks
 # the root URL's locale from the browser language instead of the last visited locale.
+# Not tied to NGINX_CACHE_TTL: "envvarset" is only evaluated when the config manifest is built, so
+# setting the variable later would leave the cookie on until the next flush.
 TractorCow\Fluent\Middleware\DetectLocaleMiddleware:
   persist_cookie: false
