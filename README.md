@@ -12,8 +12,8 @@ cached and what has to be refreshed.
   refreshes them in place: visitors keep getting the old copy until the new one is stored.
 - After a deploy the cache is emptied once the new release is live, then warmed from the sitemap.
 
-The server side (nginx snippets, the `nginx-cache-purge` script and its systemd units) lives in
-atwx/hosting-automation (`bin/nginx-cache-enable <site>`).
+The server side (nginx snippets, the `nginx-cache-purge` script and its systemd units) is in
+[`server/`](server/), see [Server](#server).
 
 ## Setup
 
@@ -73,3 +73,32 @@ One entry per line, appended under `flock`:
 | `deploy <release dir>` | wait until the release is live, empty the cache, warm the sitemap |
 
 Anything else (e.g. `date > file`) counts as `all`.
+
+## Server
+
+Needs nginx with PHP over FastCGI, systemd, bash, curl and flock. Files in [`server/`](server/);
+`{{site}}` is the site's main domain, `{{zone}}` a cache zone name unique on the server
+(e.g. `nc_example_org`). As root:
+
+1. Once per server:
+   - `nginx/nginx-cache.conf` → `/etc/nginx/conf.d/nginx-cache.conf` (http level)
+   - `nginx-cache-purge` → `/usr/local/sbin/nginx-cache-purge`, mode 755
+   - `systemd/nginx-cache-purge@.path` and `@.service` → `/etc/systemd/system/`, `systemctl daemon-reload`
+   - `install -d -m 755 /var/lib/nginx-cache-purge /var/cache/nginx/fastcgi`
+2. Per site:
+   - `nginx/site-http.conf` at http level and `nginx/site-server.conf` inside the site's server block
+     (on ploi: `/etc/nginx/ploi/<site>/before/` and `/etc/nginx/ploi/<site>/server/`), placeholders
+     replaced
+   - the trigger file, owned by the user PHP runs as:
+     `install -m 644 -o <user> -g <user> /dev/null /var/lib/nginx-cache-purge/<site>`
+   - `systemctl enable --now nginx-cache-purge@<site>.path`
+   - `nginx -t && systemctl reload nginx`
+3. `NGINX_CACHE_TTL` and `NGINX_CACHE_PURGE_FILE` in the site's `.env`, the deploy task at the end of
+   its deploy script.
+
+Check with the `X-Cache-Status` response header (`MISS`, `HIT`, `BYPASS`, `STALE`, `UPDATING`); the
+refresh runs log to `journalctl -t nginx-cache-purge`.
+
+After a `deploy` entry the script waits until the release is live, assuming zero-downtime deploys
+with `/home/<trigger file owner>/<site>` as the symlink to the current release (ploi). Without that
+path it empties and warms right away.

@@ -17,8 +17,8 @@ use TractorCow\Fluent\State\FluentState;
 /**
  * Tells the server which cached URLs to refresh.
  *
- * The cache belongs to nginx and the refresh runs as root (nginx-cache-purge@<site>.service in
- * atwx/hosting-automation); the app only appends lines to the trigger file NGINX_CACHE_PURGE_FILE,
+ * The cache belongs to nginx and the refresh runs as root (nginx-cache-purge@<site>.service, script
+ * server/nginx-cache-purge); the app only appends lines to the trigger file NGINX_CACHE_PURGE_FILE,
  * which a systemd path unit watches:
  *
  *   https://host/path   refresh this URL in place (fetched past the cache, the new response

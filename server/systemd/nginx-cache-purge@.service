@@ -1,0 +1,7 @@
+[Unit]
+Description=Refresh the nginx page cache of %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/nginx-cache-purge %i
+Nice=10

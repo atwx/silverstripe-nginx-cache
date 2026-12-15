@@ -1,0 +1,141 @@
+#!/bin/bash
+# Refresh the fastcgi page cache of one site. Started by nginx-cache-purge@<site>.path when the app
+# (atwx/silverstripe-nginx-cache) appends to /var/lib/nginx-cache-purge/<site>, one entry per line:
+#
+#   https://host/path   refresh this URL in place (host: the site or a subdomain of it)
+#   all                 refresh every sitemap URL in place, drop all other entries
+#   deploy <release>    wait until <release> is the live release, empty the cache, warm the sitemap
+#
+# Anything else counts as "all", so `date > /var/lib/nginx-cache-purge/<site>` refreshes by hand.
+#
+# In place: the URL is fetched past the cache (X-Nginx-Cache-Refresh, honoured from 127.0.0.1 only,
+# nginx/nginx-cache.conf) and nginx stores the new response over the old one, so visitors get the
+# old copy until the new one is there. An entry that was not rewritten during the run is deleted:
+# its URL is no longer cacheable (unpublished, an error, private) or, with "all", not in the sitemap.
+#
+# Install as /usr/local/sbin/nginx-cache-purge (root), see the module README. "deploy" assumes
+# zero-downtime releases with /home/<trigger file owner>/<site> as the symlink to the live release
+# (ploi); without that path it does not wait.
+set -euo pipefail
+
+site=${1:?site}
+[[ "$site" =~ ^[a-z0-9][a-z0-9.-]+$ ]] || { echo "bad site name" >&2; exit 1; }
+dir=/var/cache/nginx/fastcgi/$site
+trigger=/var/lib/nginx-cache-purge/$site
+[ -d "$dir" ] && [ -f "$trigger" ] || exit 0
+user=$(stat -c %U "$trigger")
+parallel=4
+max_urls=5000
+
+log() { logger -t nginx-cache-purge "$site: $*"; }
+
+ours() {
+    local host=${1#https://}
+    host=${host%%[/?#]*}
+    [[ "$host" == "$site" || "$host" == *".$site" ]]
+}
+
+# Straight to the local nginx for every host, so DNS or a CDN in front never matters.
+fetch() { curl -s -L --max-time 30 --connect-to ::127.0.0.1: "$@"; }
+
+# Cache file of a URL: md5 of the cache key "$scheme$host$request_uri", levels=1:2.
+cache_file() {
+    local h
+    h=$(printf 'https%s' "${1#https://}" | md5sum)
+    h=${h%% *}
+    echo "$dir/${h:31:1}/${h:29:2}/$h"
+}
+
+# Prints the trigger's entries and empties it, under the lock the app writes with.
+take() {
+    exec 9<"$trigger"
+    flock 9
+    cat "$trigger"
+    truncate -s 0 "$trigger"
+    exec 9<&-
+}
+
+# The home page, then the page URLs (with their hreflang alternates) of the sitemap and its
+# sub-sitemaps. A site without a sitemap answers /sitemap.xml with its 404 page: only XML counts.
+sitemap() {
+    local url
+    xml() { local body; body=$(fetch -f "$1" || true); [[ "$body" == *'<urlset'* || "$body" == *'<sitemapindex'* ]] && printf '%s\n' "$body"; }
+    urls_in() { { grep -oE '<loc>[^<]*</loc>|href="https://[^"]*"' || true; } | sed -E 's#</?loc>##g; s#^href="##; s#"$##; s#&amp;#\&#g'; }
+    echo "https://$site/"
+    { xml "https://$site/sitemap.xml" || true; } | urls_in | while read -r url; do
+        ours "$url" || continue
+        case "$url" in
+            *sitemap*) { xml "$url" || true; } | urls_in ;;
+            *) echo "$url" ;;
+        esac
+    done | while read -r url; do ours "$url" && echo "$url"; done
+}
+
+# Writes the URLs on stdin (empty lines and repeats dropped, at most $max_urls) to file $1.
+collect() { awk -v max="$max_urls" 'NF && !seen[$0]++ && ++n <= max' > "$1"; }
+
+# Fetches the URLs in file $1 past the cache, $parallel at a time.
+refresh() {
+    xargs -r -d '\n' -n 1 -P "$parallel" curl -s -o /dev/null --max-time 30 \
+        --connect-to ::127.0.0.1: -H 'X-Nginx-Cache-Refresh: 1' < "$1" || true
+}
+
+wait_live() {
+    local release=$1 live=/home/$user/$site i
+    [ -e "$live" ] || return 0
+    for ((i = 0; i < 180; i++)); do
+        [ "$(readlink -f "$live")" = "$release" ] && return 0
+        sleep 5
+    done
+    log "deploy: $release did not go live within 15 minutes, cache left as it is"
+    return 1
+}
+
+marker=$(mktemp)
+list=$(mktemp)
+trap 'rm -f "$marker" "$list"' EXIT
+
+# Entries appended while a run was busy are taken by the next round (the path unit does not start
+# a service that is still running).
+while entries=$(take) && [ -n "$entries" ]; do
+    mode=urls; release=; urls=()
+    while IFS= read -r line; do
+        line=${line%$'\r'}
+        case "$line" in
+            '') ;;
+            'deploy '/*) mode=deploy; release=${line#deploy } ;;
+            https://*) if ours "$line"; then urls+=("$line"); else log "ignored $line (not this site)"; fi ;;
+            *) [ $mode = deploy ] || mode=all ;;
+        esac
+    done <<< "$entries"
+
+    started=$(date +%s)
+    touch "$marker"
+    case $mode in
+        deploy)
+            wait_live "$release" || continue
+            find "$dir" -mindepth 1 -delete
+            { printf '%s\n' "${urls[@]}"; sitemap; } | collect "$list" || true
+            refresh "$list"; n=$(wc -l < "$list")
+            log "deploy: emptied, warmed $n URLs in $(( $(date +%s) - started ))s"
+            ;;
+        all)
+            { printf '%s\n' "${urls[@]}"; sitemap; } | collect "$list" || true
+            refresh "$list"; n=$(wc -l < "$list")
+            dropped=$(find "$dir" -type f ! -newer "$marker" -print -delete | wc -l)
+            log "all: refreshed $n URLs, dropped $dropped other entries in $(( $(date +%s) - started ))s"
+            ;;
+        urls)
+            printf '%s\n' "${urls[@]}" | collect "$list"
+            refresh "$list"; n=$(wc -l < "$list")
+            dropped=0
+            for url in "${urls[@]}"; do
+                f=$(cache_file "$url")
+                if [ -f "$f" ] && ! [ "$f" -nt "$marker" ]; then
+                    rm -f "$f"; dropped=$((dropped + 1))
+                fi
+            done
+            log "refreshed $n URLs ($dropped no longer cacheable, dropped) in $(( $(date +%s) - started ))s: ${urls[*]:0:5}"
+            ;;
+    esac
+done

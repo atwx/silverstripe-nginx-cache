@@ -1,0 +1,10 @@
+# The site's PHP user writes the trigger file (owned by it, in a root-owned directory), so an app
+# can empty its own cache and no other.
+[Unit]
+Description=Watch the nginx page cache purge trigger of %i
+
+[Path]
+PathChanged=/var/lib/nginx-cache-purge/%i
+
+[Install]
+WantedBy=paths.target
